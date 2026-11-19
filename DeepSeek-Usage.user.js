@@ -1,8 +1,8 @@
-// ==UserScript==
+﻿// ==UserScript==
 // @name         DeepSeek Usage — DeepSeek用量页增强
 // @namespace    https://github.com/PingWangWang
 // @url          https://github.com/PingWangWang/DeepSeek-Usage.git
-// @version      1.38.21
+// @version      1.38.22
 // @description  用量页增强仪表盘：订阅推送（Markdown/截图+ImgBB/PicGo图床）、费用/Token构成、缓存命中率、Key明细（ZIP导入/模型统计/筛选密钥/每日费用曲线/多选删除配置）、月份切换、自动刷新数据、手机适配。
 // @author       PingWangWang
 // @icon         https://www.deepseek.com/favicon.ico
@@ -367,24 +367,28 @@
     const data = state.keyDetailData;
     if (!data || !data.length) return data;
     const filter = state.keyFilter;
-    if (!filter || filter.mode === "all" || !filter.keys || !filter.keys.length) return data;
-    return data.filter((item) => filter.keys.includes(item.key));
+    if (!filter || filter.mode === "all") return data;
+    // [修改] 原因：selected 空集合表示用户明确取消全部，不应再被当作“不过滤”而回退到全量数据
+    const selectedKeys = Array.isArray(filter.keys) ? filter.keys : [];
+    return data.filter((item) => selectedKeys.includes(item.key));
   }
 
   function getFilteredDailyData() {
     const dd = state.keyDetailDailyData;
     if (!dd || !dd.series) return dd;
     const filter = state.keyFilter;
-    if (!filter || filter.mode === "all" || !filter.keys || !filter.keys.length) return dd;
-    const filtered = dd.series.filter((s) => filter.keys.includes(s.name));
+    if (!filter || filter.mode === "all") return dd;
+    // [修改] 原因：与 Key 数据保持一致，selected 空集合必须筛选为零条并保留图表数组对齐
+    const selectedKeys = Array.isArray(filter.keys) ? filter.keys : [];
+    const filtered = dd.series.filter((s) => selectedKeys.includes(s.name));
     // 同步过滤 requests / tokens / miss / hit 等并行数组，保持索引与 series 对齐
     return {
       dates: dd.dates,
       series: filtered,
-      requests: dd.requests ? dd.requests.filter((r) => filter.keys.includes(r.name)) : undefined,
-      tokens: dd.tokens ? dd.tokens.filter((t) => filter.keys.includes(t.name)) : undefined,
-      miss: dd.miss ? dd.miss.filter((m) => filter.keys.includes(m.name)) : undefined,
-      hit: dd.hit ? dd.hit.filter((h) => filter.keys.includes(h.name)) : undefined,
+      requests: dd.requests ? dd.requests.filter((r) => selectedKeys.includes(r.name)) : undefined,
+      tokens: dd.tokens ? dd.tokens.filter((t) => selectedKeys.includes(t.name)) : undefined,
+      miss: dd.miss ? dd.miss.filter((m) => selectedKeys.includes(m.name)) : undefined,
+      hit: dd.hit ? dd.hit.filter((h) => selectedKeys.includes(h.name)) : undefined,
     };
   }
 
@@ -920,6 +924,15 @@
         border-bottom: 1px dashed var(--dsapi-plus-muted);
         margin-bottom: 2px;
       }
+      .dsapi-plus-filter-future-row {
+        color: var(--dsapi-plus-muted);
+        font-size: 11px;
+        margin-bottom: 3px;
+      }
+      .dsapi-plus-filter-future-row.is-disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
       .dsapi-plus-toggle-chart-btn {
         background: none;
         border: 1px solid var(--dsapi-plus-muted);
@@ -1207,7 +1220,6 @@
       body.dark .dsapi-plus-filter-list label:hover {
         background: rgba(255, 255, 255, 0.06);
       }
-      body.dark .dsapi-plus-filter-all-btn,
       body.dark .dsapi-plus-filter-none-btn {
         background: rgba(255, 255, 255, 0.08);
         color: var(--dsapi-plus-text);
@@ -4878,11 +4890,10 @@
             <span class="dsapi-plus-section-meta">${sortedKeys.length ? `${sortedKeys.length} 个活跃 Key` : "暂无 Key 用量"}</span>
             <div style="display:flex;gap:8px;margin-left:auto;">
               <div class="dsapi-plus-key-filter-wrap" style="position:relative;">
-                <button type="button" class="dsapi-plus-key-filter-btn">筛选密钥${state.keyFilter && state.keyFilter.mode === 'selected' && state.keyFilter.keys?.length ? ` (${state.keyFilter.keys.length})` : ''}</button>
+                <button type="button" class="dsapi-plus-key-filter-btn">筛选密钥</button>
                 <div class="dsapi-plus-key-filter-dropdown" style="display:none;position:absolute;top:100%;right:0;z-index:1000;background:var(--dsapi-plus-bg,#fff);border:1px solid var(--dsapi-plus-muted);border-radius:6px;padding:6px;min-width:160px;max-height:260px;overflow-y:auto;box-shadow:0 4px 16px rgba(0,0,0,0.12);">
-                  <div style="display:flex;gap:4px;margin-bottom:4px;padding-bottom:4px;border-bottom:1px solid var(--dsapi-plus-muted);">
-                    <button type="button" class="dsapi-plus-filter-all-btn" style="flex:1;border:0;border-radius:4px;background:rgba(2,14,54,0.05);cursor:pointer;font-size:12px;padding:3px 6px;">全部选择</button>
-                    <button type="button" class="dsapi-plus-filter-none-btn" style="flex:1;border:0;border-radius:4px;background:rgba(2,14,54,0.05);cursor:pointer;font-size:12px;padding:3px 6px;">取消全部</button>
+                  <div style="display:flex;justify-content:flex-end;margin-bottom:4px;padding-bottom:4px;border-bottom:1px solid var(--dsapi-plus-muted);">
+                    <button type="button" class="dsapi-plus-filter-none-btn" style="border:0;border-radius:4px;background:rgba(2,14,54,0.05);cursor:pointer;font-size:12px;padding:3px 8px;">清空选择</button>
                   </div>
                   <div class="dsapi-plus-filter-list"></div>
                 </div>
@@ -5805,9 +5816,11 @@
   }
 
   function countModels() {
-    if (!state.keyDetailData) return 0;
+    const data = getFilteredKeyData();
+    if (!data) return 0;
     const models = new Set();
-    for (const item of state.keyDetailData) {
+    // [修改] 原因：Key 筛选变化后，模型数量必须基于当前筛选结果，不能继续统计全量数据
+    for (const item of data) {
       if (item.byModel) {
         for (const name of Object.keys(item.byModel)) {
           if (name && name !== "unknown") models.add(name);
@@ -5818,9 +5831,11 @@
   }
 
   function countModelItems() {
-    if (!state.keyDetailData) return 0;
+    const data = getFilteredKeyData();
+    if (!data) return 0;
     let count = 0;
-    for (const item of state.keyDetailData) {
+    // [修改] 原因：按模型统计时，明细行数需跟随当前 Key 筛选范围
+    for (const item of data) {
       if (item.byModel) {
         for (const name of Object.keys(item.byModel)) {
           if (name && name !== "unknown") count++;
@@ -6826,27 +6841,24 @@
     } else if (state.keyDetailData && state.keyDetailData.length) {
       const existingMsg = keySection.querySelector(".dsapi-plus-key-loading");
       if (existingMsg) existingMsg.remove();
-      const tableWrap = keySection.querySelector(".dsapi-plus-table-wrap");
-      const newHTML = renderKeyTableForExport(getFilteredKeyData(), state.keyUnitPrices, state.keyTableVisible, state.groupByModel);
-      if (tableWrap) {
-        tableWrap.outerHTML = newHTML;
-      } else {
-        // 插入到图表容器之前
-        const chartDiv = keySection.querySelector(".dsapi-plus-key-chart");
-        if (chartDiv) {
-          chartDiv.insertAdjacentHTML("beforebegin", newHTML);
-        } else {
-          keySection.insertAdjacentHTML("beforeend", newHTML);
-        }
-        // 移除之前的提示消息
-        const oldMsg = keySection.querySelector(".dsapi-plus-message");
-        if (oldMsg) oldMsg.remove();
-      }
-      // 初始化或更新 Key 费用图表
-      initOrUpdateKeyCostChart(keySection);
-      // [修改] 原因：异步导出完成时图表实例可能尚未创建，需主动初始化而不是只更新已有实例
-      initOrUpdateKeyDailyChart(panel);
+      // [修改] 原因：刷新、导入和筛选统一走 applyKeyFilter，避免零结果时残留旧表格或旧图表
+      applyKeyFilter(panel);
     }
+  }
+
+  /**
+   * 释放指定 Key 明细图表的 ECharts 实例。
+   * 参数:
+   *   chartKey: string，图表标识（keyCost 或 keyDaily）
+   * 返回:
+   *   void
+   */
+  function disposeKeyDetailChart(chartKey) {
+    state.charts = state.charts.filter((entry) => {
+      if (entry.key !== chartKey) return true;
+      if (entry.instance && !entry.instance.isDisposed()) entry.instance.dispose();
+      return false;
+    });
   }
 
   /**
@@ -6859,10 +6871,21 @@
   function initOrUpdateKeyDailyChart(panel) {
     const dailyChart = panel.querySelector(".dsapi-plus-daily-chart");
     if (!dailyChart || dailyChart.style.display === "none") return;
-    const container = dailyChart.querySelector('[data-dsapi-chart="keyDaily"]');
-    if (!container) return;
+    const frame = dailyChart.querySelector(".dsapi-plus-chart-frame");
+    if (!frame) return;
+    let container = frame.querySelector('[data-dsapi-chart="keyDaily"]');
     const option = buildKeyDailyChartOption();
-    if (!option) return;
+    if (!option) {
+      // [修改] 原因：筛选为零条时必须移除旧实例和旧曲线，避免界面显示“0 个 Key”但仍残留历史图形
+      disposeKeyDetailChart("keyDaily");
+      frame.innerHTML = '<div class="dsapi-plus-message">当前筛选暂无每日费用数据。</div>';
+      return;
+    }
+    if (!container) {
+      frame.innerHTML = '<div class="dsapi-plus-chart" style="width:100%;height:200px;" data-dsapi-chart="keyDaily"></div>';
+      container = frame.querySelector('[data-dsapi-chart="keyDaily"]');
+      if (!container) return;
+    }
     getEcharts().then((echarts) => {
       if (!container.isConnected || !container.offsetParent) return;
       let instance = echarts.getInstanceByDom(container);
@@ -6881,30 +6904,39 @@
   function initOrUpdateKeyCostChart(keySection) {
     const frame = keySection.querySelector(".dsapi-plus-chart-frame");
     if (!frame) return;
-    // 确保图表容器存在
+    const filteredData = getFilteredKeyData() || [];
+    const filteredModelCount = countModelItems();
+    const filteredKeyCount = filteredData.length;
+    // 更新 heading 值
+    const heading = keySection.querySelector(".dsapi-plus-chart-heading-value");
+    if (heading) {
+      const itemCount = state.groupByModel ? filteredModelCount : filteredKeyCount;
+      // [修改] 原因：标题数量需跟随当前筛选结果，不能继续显示全量 Key 数量
+      heading.textContent = itemCount > 0
+        ? `${itemCount} ${state.groupByModel ? "个明细" : "个活跃 Key"}`
+        : "暂无数据";
+    }
+    // 同步图表容器高度：每横条 = 表格行高 36px + grid上下边距 40px
+    const itemCount = state.groupByModel ? filteredModelCount : filteredKeyCount;
+    const chartHeight = itemCount > 0
+      ? Math.max(100, itemCount * 36 + 40)
+      : 160;
+    frame.style.height = chartHeight + "px";
+    // 创建或更新图表
+    const option = buildKeyCostChartOption();
+    if (!option) {
+      // [修改] 原因：筛选为零条时释放旧图表并显示明确空态，防止旧条形图继续误导用户
+      disposeKeyDetailChart("keyCost");
+      frame.innerHTML = '<div class="dsapi-plus-message">当前筛选暂无 Key 费用数据。</div>';
+      return;
+    }
     let container = frame.querySelector('[data-dsapi-chart="keyCost"]');
     if (!container) {
       frame.innerHTML = '<div class="dsapi-plus-chart" data-dsapi-chart="keyCost"></div>';
       container = frame.querySelector('[data-dsapi-chart="keyCost"]');
     }
-    // 更新 heading 值
-    const heading = keySection.querySelector(".dsapi-plus-chart-heading-value");
-    if (heading) {
-      const itemCount = state.groupByModel ? countModelItems() : (state.keyDetailData ? state.keyDetailData.length : 0);
-      heading.textContent = itemCount > 0
-        ? `${itemCount} ${state.groupByModel ? '个明细' : '个活跃 Key'}`
-        : "暂无数据";
-    }
-    // 同步图表容器高度：每横条 = 表格行高 36px + grid上下边距 40px
-    const itemCount = state.groupByModel ? countModelItems() : (state.keyDetailData ? state.keyDetailData.length : 0);
-    const chartHeight = itemCount > 0
-      ? Math.max(100, itemCount * 36 + 40)
-      : 160;
-    frame.style.height = chartHeight + "px";
+    if (!container) return;
     container.style.height = chartHeight + "px";
-    // 创建或更新图表
-    const option = buildKeyCostChartOption();
-    if (!option || !container) return;
     getEcharts().then((echarts) => {
       // 容器不可见时跳过初始化，避免 ECharts 在 0×0 容器上渲染异常
       if (!container.offsetParent) return;
@@ -7047,13 +7079,37 @@
   function applyKeyFilter(panel) {
     const keySection = panel.querySelector('.dsapi-plus-section[data-section="keyDetail"]');
     if (!keySection) return;
-    // 更新表格
-    const filtered = getFilteredKeyData();
+    // 更新标题与表格
+    const filtered = getFilteredKeyData() || [];
     const meta = keySection.querySelector(".dsapi-plus-section-meta");
-    if (meta && filtered) setKeyDetailMetaText(meta, `${filtered.length} 个活跃 Key`);
-    const tableWrap = keySection.querySelector(".dsapi-plus-table-wrap");
-    if (tableWrap && filtered && filtered.length) {
-      tableWrap.outerHTML = renderKeyTableForExport(filtered, state.keyUnitPrices, state.keyTableVisible, state.groupByModel);
+    if (meta) {
+      const itemCount = state.groupByModel ? countModels() : filtered.length;
+      setKeyDetailMetaText(meta, state.groupByModel ? `${itemCount} 个活跃模型` : `${itemCount} 个活跃 Key`);
+    }
+    let tableWrap = keySection.querySelector(".dsapi-plus-table-wrap");
+    const emptyMessage = keySection.querySelector(".dsapi-plus-key-filter-empty");
+    const chartDiv = keySection.querySelector(".dsapi-plus-key-chart");
+    if (filtered.length) {
+      const newHTML = renderKeyTableForExport(filtered, state.keyUnitPrices, state.keyTableVisible, state.groupByModel);
+      if (emptyMessage) emptyMessage.remove();
+      if (tableWrap) {
+        tableWrap.outerHTML = newHTML;
+      } else if (chartDiv) {
+        chartDiv.insertAdjacentHTML("beforebegin", newHTML);
+      } else {
+        keySection.insertAdjacentHTML("beforeend", newHTML);
+      }
+    } else {
+      if (tableWrap) tableWrap.remove();
+      // [修改] 原因：selected 空集合现在表示零结果，必须移除旧表格并显示空态，不能保留筛选前的数据
+      if (!emptyMessage) {
+        const emptyHTML = '<div class="dsapi-plus-message dsapi-plus-key-filter-empty">当前筛选未选择任何 Key。</div>';
+        if (chartDiv) {
+          chartDiv.insertAdjacentHTML("beforebegin", emptyHTML);
+        } else {
+          keySection.insertAdjacentHTML("beforeend", emptyHTML);
+        }
+      }
     }
     // 更新费用分布图
     initOrUpdateKeyCostChart(keySection);
@@ -7095,18 +7151,8 @@
         // 重新渲染表格和图表
         const keySection = panel.querySelector('.dsapi-plus-section[data-section="keyDetail"]');
         if (keySection) {
-          const activeData = getFilteredKeyData();
-          const tableWrap = keySection.querySelector(".dsapi-plus-table-wrap");
-          if (tableWrap && activeData && activeData.length) {
-            tableWrap.outerHTML = renderKeyTableForExport(activeData, state.keyUnitPrices, state.keyTableVisible, state.groupByModel);
-          }
-          // 更新 meta
-          const meta = keySection.querySelector(".dsapi-plus-section-meta");
-          if (meta && activeData) {
-            const itemCount = state.groupByModel ? countModels() : activeData.length;
-            setKeyDetailMetaText(meta, state.groupByModel ? `${itemCount} 个活跃模型` : `${itemCount} 个活跃 Key`);
-          }
-          initOrUpdateKeyCostChart(keySection);
+          // [修改] 原因：分组切换也必须复用统一筛选渲染，零结果时才能正确移除旧表格和旧图表
+          applyKeyFilter(panel);
         }
         requestAnimationFrame(() => {
           for (const { instance } of state.charts) instance?.resize();
@@ -7120,23 +7166,57 @@
     const filterDropdown = panel.querySelector(".dsapi-plus-key-filter-dropdown");
     const filterList = panel.querySelector(".dsapi-plus-filter-list");
     if (filterWrap && filterBtn && filterDropdown && filterList) {
+      /**
+       * 根据当前筛选状态更新入口按钮文案。
+       * 参数:
+       *   allKeys: string[]，当前数据中的全部 Key
+       * 返回:
+       *   void
+       */
+      function updateFilterButtonLabel(allKeys) {
+        const filter = state.keyFilter || { mode: "all", keys: [] };
+        const selectedKeys = Array.isArray(filter.keys) ? filter.keys : [];
+        const selectedCount = allKeys.filter((key) => selectedKeys.includes(key)).length;
+        if (!allKeys.length) {
+          filterBtn.textContent = "筛选密钥";
+        } else if (filter.mode === "all") {
+          filterBtn.textContent = "筛选密钥 · 全部+新增";
+        } else if (selectedCount === 0) {
+          filterBtn.textContent = "筛选密钥 · 0";
+        } else if (selectedCount === allKeys.length) {
+          filterBtn.textContent = "筛选密钥 · 全部";
+        } else {
+          filterBtn.textContent = `筛选密钥 · ${selectedCount}/${allKeys.length}`;
+        }
+      }
+
       // 填充下拉列表
       function populateFilterList() {
         const data = state.keyDetailData;
-        if (!data || !data.length) { filterList.innerHTML = ""; return; }
+        if (!data || !data.length) {
+          filterList.innerHTML = '<div class="dsapi-plus-message" style="padding:6px 2px;">暂无可筛选 Key。</div>';
+          updateFilterButtonLabel([]);
+          return;
+        }
         const filter = state.keyFilter || { mode: "all", keys: [] };
         const allKeys = data.map((k) => k.key);
-        // 顶部「全选」主复选框：选中即 mode=all，后续新增 Key 自动纳入（持久化）
-        const masterHtml = `<label class="dsapi-plus-filter-all-row"><input type="checkbox" class="dsapi-plus-filter-master"${filter.mode === "all" ? " checked" : ""}><span>全选（含后续新增 Key）</span></label>`;
-        filterList.innerHTML = masterHtml + allKeys
+        const selectedKeys = filter.mode === "all" ? allKeys : (Array.isArray(filter.keys) ? filter.keys : []);
+        const checkedCount = allKeys.filter((key) => selectedKeys.includes(key)).length;
+        const allChecked = checkedCount === allKeys.length;
+        const someChecked = checkedCount > 0;
+        const futureDisabled = !allChecked;
+        // [修改] 原因：主复选框只控制当前 Key，是否包含未来新增 Key 改为独立开关，避免手动勾满时隐式改变策略
+        const masterHtml = `<label class="dsapi-plus-filter-all-row"><input type="checkbox" class="dsapi-plus-filter-master"${allChecked ? " checked" : ""}><span>全选当前 Key</span></label>`;
+        const futureHtml = `<label class="dsapi-plus-filter-future-row${futureDisabled ? " is-disabled" : ""}"${futureDisabled ? ' title="需先全选当前 Key"' : ""}><input type="checkbox" class="dsapi-plus-filter-future"${filter.mode === "all" ? " checked" : ""}${futureDisabled ? " disabled" : ""}><span>后续新增 Key 自动选中</span></label>`;
+        filterList.innerHTML = masterHtml + futureHtml + allKeys
           .map((k) => {
-            const checked = filter.mode === "all" || filter.keys.includes(k);
+            const checked = selectedKeys.includes(k);
             return `<label><input type="checkbox" value="${escapeHtml(k)}"${checked ? " checked" : ""}><span>${escapeHtml(k)}</span></label>`;
           })
           .join("");
-        // 更新按钮文字
-        const selectedCount = filter.mode === "all" ? allKeys.length : filter.keys.length;
-        filterBtn.textContent = selectedCount < allKeys.length ? `筛选密钥 (${selectedCount})` : "筛选密钥";
+        const master = filterList.querySelector(".dsapi-plus-filter-master");
+        if (master) master.indeterminate = someChecked && !allChecked;
+        updateFilterButtonLabel(allKeys);
       }
       populateFilterList();
 
@@ -7147,56 +7227,43 @@
         filterDropdown.style.display = filterDropdown.style.display === "none" ? "" : "none";
       });
 
-      // 全部选择 / 取消全部
-      filterWrap.querySelector(".dsapi-plus-filter-all-btn")?.addEventListener("click", () => {
-        state.keyFilter = { mode: "all", keys: [] };
-        saveKeyFilter();
-        filterBtn.textContent = "筛选密钥";
-        filterList.querySelectorAll("input").forEach((cb) => { cb.checked = true; });
-        applyKeyFilter(panel);
-        filterDropdown.style.display = "none";
-      });
+      // 清空选择后保留下拉框，便于用户继续选择；零结果由 applyKeyFilter 统一渲染空态
       filterWrap.querySelector(".dsapi-plus-filter-none-btn")?.addEventListener("click", () => {
-        const data = state.keyDetailData;
-        state.keyFilter = { mode: "selected", keys: data ? [] : [] };
+        state.keyFilter = { mode: "selected", keys: [] };
         saveKeyFilter();
-        filterBtn.textContent = "筛选密钥 (0)";
-        filterList.querySelectorAll("input").forEach((cb) => { cb.checked = false; });
+        populateFilterList();
         applyKeyFilter(panel);
-        filterDropdown.style.display = "none";
       });
 
-      // 单个 checkbox / 顶部「全选」主复选框
+      // 三态主复选框、未来新增开关和普通 Key 复选框分别维护各自语义
       filterList.addEventListener("change", (e) => {
         const allKeys = (state.keyDetailData || []).map((k) => k.key);
-        const master = filterList.querySelector(".dsapi-plus-filter-master");
         const target = e.target;
-        // 顶部「全选」主复选框：勾选 → 全部 Key 且后续新增自动纳入；取消 → 保留当前勾选项（不再自动纳入新增）
+        // 主复选框只保存当前 Key 快照；手动勾满也不会切换为未来新增模式
         if (target.classList && target.classList.contains("dsapi-plus-filter-master")) {
-          if (target.checked) {
-            state.keyFilter = { mode: "all", keys: [] };
-            filterList.querySelectorAll("input:not(.dsapi-plus-filter-master)").forEach((cb) => { cb.checked = true; });
-          } else {
-            const kept = filterList.querySelectorAll("input:not(.dsapi-plus-filter-master):checked");
-            state.keyFilter = { mode: "selected", keys: Array.from(kept).map((cb) => cb.value) };
-          }
+          state.keyFilter = { mode: "selected", keys: target.checked ? allKeys.slice() : [] };
           saveKeyFilter();
-          const sc = state.keyFilter.mode === "all" ? allKeys.length : state.keyFilter.keys.length;
-          filterBtn.textContent = sc < allKeys.length ? `筛选密钥 (${sc})` : "筛选密钥";
+          populateFilterList();
           applyKeyFilter(panel);
           return;
         }
-        // 普通 Key 复选框
-        const checks = filterList.querySelectorAll("input:not(.dsapi-plus-filter-master):checked");
-        if (checks.length === allKeys.length) {
-          state.keyFilter = { mode: "all", keys: [] };
-          if (master) master.checked = true; // 全部勾选时同步点亮「全选」
-        } else {
-          state.keyFilter = { mode: "selected", keys: Array.from(checks).map((cb) => cb.value) };
-          if (master) master.checked = false;
+
+        // 未来新增开关开启时使用 all 模式；关闭时固定为当前全部 Key 快照
+        if (target.classList && target.classList.contains("dsapi-plus-filter-future")) {
+          state.keyFilter = target.checked
+            ? { mode: "all", keys: [] }
+            : { mode: "selected", keys: allKeys.slice() };
+          saveKeyFilter();
+          populateFilterList();
+          applyKeyFilter(panel);
+          return;
         }
+
+        // 普通 Key 复选框始终保存精确子集，绝不隐式开启未来新增
+        const checks = filterList.querySelectorAll('input[type="checkbox"]:not(.dsapi-plus-filter-master):not(.dsapi-plus-filter-future):checked');
+        state.keyFilter = { mode: "selected", keys: Array.from(checks).map((cb) => cb.value) };
         saveKeyFilter();
-        filterBtn.textContent = checks.length < allKeys.length ? `筛选密钥 (${checks.length})` : "筛选密钥";
+        populateFilterList();
         applyKeyFilter(panel);
       });
 
