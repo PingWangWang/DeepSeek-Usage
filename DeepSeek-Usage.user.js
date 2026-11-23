@@ -2,7 +2,7 @@
 // @name         DeepSeek Usage — DeepSeek用量页增强
 // @namespace    https://github.com/PingWangWang
 // @url          https://github.com/PingWangWang/DeepSeek-Usage.git
-// @version      1.38.22
+// @version      1.38.23
 // @description  用量页增强仪表盘：订阅推送（Markdown/截图+ImgBB/PicGo图床）、费用/Token构成、缓存命中率、Key明细（ZIP导入/模型统计/筛选密钥/每日费用曲线/多选删除配置）、月份切换、自动刷新数据、手机适配。
 // @author       PingWangWang
 // @icon         https://www.deepseek.com/favicon.ico
@@ -363,9 +363,19 @@
     } catch (e) { /* ignore */ }
   }
 
+  // [修复] 原因：切换区间后导出接口需要时间，state 里仍是上一区间的明细；
+  // 通过记录数据所属区间，避免旧月份的 Key 被当作新区间的结果展示
+  function keyDetailDataInRange() {
+    if (!state.keyDetailData || !state.keyDetailData.length) return false;
+    const current = state.rangeStart && state.rangeEnd ? `${state.rangeStart}~${state.rangeEnd}` : "";
+    if (!current) return true;
+    return !state.keyDetailDataRange || state.keyDetailDataRange === current;
+  }
+
   function getFilteredKeyData() {
     const data = state.keyDetailData;
     if (!data || !data.length) return data;
+    if (!keyDetailDataInRange()) return [];
     const filter = state.keyFilter;
     if (!filter || filter.mode === "all") return data;
     // [修改] 原因：selected 空集合表示用户明确取消全部，不应再被当作“不过滤”而回退到全量数据
@@ -376,6 +386,7 @@
   function getFilteredDailyData() {
     const dd = state.keyDetailDailyData;
     if (!dd || !dd.series) return dd;
+    if (!keyDetailDataInRange()) return null;
     const filter = state.keyFilter;
     if (!filter || filter.mode === "all") return dd;
     // [修改] 原因：与 Key 数据保持一致，selected 空集合必须筛选为零条并保留图表数组对齐
@@ -4812,8 +4823,12 @@
 
     const updateTime = new Date().toLocaleTimeString("zh-CN");
 
+    // [修复] 原因：Key 区块的标题计数、空态判断与表格都必须以导出账单聚合的 keyDetailData 为准；
+    // sortedKeys 来自官方 usage 接口的模型维度派生，恒为空，之前被误用作“无 Key 数据”的判定依据
+    const keyDetailFiltered = getFilteredKeyData() || [];
+    const keyActiveCount = keyDetailFiltered.length;
     // 条形图高度：每横条 = 表格行高 36px + grid上下边距 40px
-    const keyChartHeight = sortedKeys.length ? Math.max(100, sortedKeys.length * 36 + 40) : 160;
+    const keyChartHeight = keyActiveCount ? Math.max(100, keyActiveCount * 36 + 40) : 160;
     const monthRangeLabel = `${start} ~ ${end}（${monthCount} 个月）`;
     const themeMeta = themeModeMeta(); // 主题切换按钮的图标/文案/提示
 
@@ -4887,7 +4902,7 @@
         <div class="dsapi-plus-section" data-section="keyDetail" style="display:${state.keyDetailVisible ? '' : 'none'};">
           <div class="dsapi-plus-section-head">
             <div class="dsapi-plus-section-title">🔑 Key 明细</div>
-            <span class="dsapi-plus-section-meta">${sortedKeys.length ? `${sortedKeys.length} 个活跃 Key` : "暂无 Key 用量"}</span>
+            <span class="dsapi-plus-section-meta">${keyActiveCount ? (state.groupByModel ? `${countModels()} 个活跃模型` : `${keyActiveCount} 个活跃 Key`) : "暂无 Key 用量"}</span>
             <div style="display:flex;gap:8px;margin-left:auto;">
               <div class="dsapi-plus-key-filter-wrap" style="position:relative;">
                 <button type="button" class="dsapi-plus-key-filter-btn">筛选密钥</button>
@@ -4903,11 +4918,11 @@
               <button type="button" class="dsapi-plus-cost-chart-btn${state.keyDetailChartVisible ? ' active' : ''}">费用分布</button>
             </div>
           </div>
-          ${sortedKeys.length ? renderKeyTable(sortedKeys, cost, state.keyTableVisible) : '<div class="dsapi-plus-message">当前区间暂无 Key 级别用量数据，或 API 未返回 Key 信息。</div>'}
+          <div class="dsapi-plus-key-content">${buildKeySectionBodyHtml()}</div>
           <div class="dsapi-plus-key-chart" style="display:${state.keyDetailChartVisible !== false ? '' : 'none'};margin-top:8px;">
             ${chartHeading("Key 费用分布", "")}
             <div class="dsapi-plus-chart-frame" style="height:${keyChartHeight}px;">
-              ${sortedKeys.length ? `<div class="dsapi-plus-chart" style="height:${keyChartHeight}px;" data-dsapi-chart="keyCost"></div>` : '<div class="dsapi-plus-message">暂无 Key 费用数据。</div>'}
+              ${keyActiveCount ? `<div class="dsapi-plus-chart" style="height:${keyChartHeight}px;" data-dsapi-chart="keyCost"></div>` : '<div class="dsapi-plus-message">暂无 Key 费用数据。</div>'}
             </div>
           </div>
           <div class="dsapi-plus-daily-chart" style="margin-top:8px;width:100%;">
@@ -5038,6 +5053,7 @@
     }
     // 全量重渲染后，用记忆数据覆盖面板中的 Key 明细内容
     state.keyDetailData = saved.data;
+    state.keyDetailDataRange = saved.range || "";
     state.keyDetailDailyData = saved.dailyData || null;
     state.keyUnitPrices = saved.unitPrices || {};
     state.keyDetailUpdateTime = saved.updateTime || "";
@@ -5623,38 +5639,24 @@
       }
     }
 
-    // 更新 Key 明细（仅当未通过导入按钮获取数据时）
+    // 更新 Key 明细：标题与内容都以 keyDetailData 为准，内容每次整体重写
     const keySection = panel.querySelector('.dsapi-plus-section[data-section="keyDetail"]');
     if (keySection) {
       const meta = keySection.querySelector(".dsapi-plus-section-meta");
-      // 如果已有导入的 Key 数据，不覆盖内容，只更新 meta
       if (state.keyDetailData && state.keyDetailData.length) {
-        setKeyDetailMetaText(meta, `${state.keyDetailData.length} 个活跃 Key`);
+        const activeData = getFilteredKeyData() || [];
+        setKeyDetailMetaText(meta, keyDetailDataInRange()
+          ? (state.groupByModel ? `${countModels()} 个活跃模型` : `${activeData.length} 个活跃 Key`)
+          : "暂无 Key 用量");
       } else if (state.keyDetailLoading) {
         if (meta) meta.textContent = "正在获取 Key 明细…";
       } else if (state.keyDetailError) {
         if (meta) meta.textContent = "导入失败";
       } else {
-        setKeyDetailMetaText(meta, sortedKeys.length ? `${sortedKeys.length} 个活跃 Key` : "暂无 Key 用量");
-        const tableWrap = keySection.querySelector(".dsapi-plus-table-wrap");
-        if (tableWrap) {
-          if (sortedKeys.length) {
-            tableWrap.outerHTML = renderKeyTable(sortedKeys, cost, state.keyTableVisible);
-          } else {
-            const msg = keySection.querySelector(".dsapi-plus-message");
-            if (!msg) {
-              if (tableWrap) tableWrap.remove();
-              keySection.insertAdjacentHTML("beforeend", '<div class="dsapi-plus-message">当前区间暂无 Key 级别用量数据，或 API 未返回 Key 信息。</div>');
-            }
-          }
-        } else {
-          const msg = keySection.querySelector(".dsapi-plus-message");
-          if (sortedKeys.length) {
-            if (msg) msg.remove();
-            keySection.insertAdjacentHTML("beforeend", renderKeyTable(sortedKeys, cost, state.keyTableVisible));
-          }
-        }
+        setKeyDetailMetaText(meta, "暂无 Key 用量");
       }
+      // [修复] 原因：原分支只在无数据时写内容，导致导出的 Key 数据已就绪却仍留着"暂无数据"空态
+      renderKeySectionBody(keySection);
     }
   }
 
@@ -6732,6 +6734,7 @@
 
       if (reqId !== state.keyDetailReqId) return null; // 已被更新的请求覆盖，丢弃旧结果
       state.keyDetailData = sorted;
+      state.keyDetailDataRange = `${start}~${end}`;
       state.keyDetailDailyData = dailyData;
       state.keyDetailUpdateTime = new Date().toLocaleTimeString("zh-CN");
       state.keyUnitPrices = {};
@@ -6792,6 +6795,59 @@
     meta.title = state.keyDetailSchemaWarning || "";
   }
 
+  // [修复] Key 明细内容区统一收口：
+  // 1) 标题计数、空态判断、表格数据全部以导出账单聚合后的 keyDetailData 为准；
+  // 2) 每次重建都整体替换内容容器，避免历史空态节点与新表格并存（"15 个活跃 Key + 暂无数据"的根因）；
+  // 3) 表格默认折叠时给出"已加载 N 个 Key"的引导，而不是误报"无 Key 数据"。
+  function getKeySectionContentEl(keySection) {
+    let el = keySection.querySelector(".dsapi-plus-key-content");
+    if (el) return el;
+    el = document.createElement("div");
+    el.className = "dsapi-plus-key-content";
+    const chartWrap = keySection.querySelector(".dsapi-plus-key-chart");
+    if (chartWrap && chartWrap.parentNode === keySection) {
+      keySection.insertBefore(el, chartWrap);
+    } else {
+      keySection.appendChild(el);
+    }
+    return el;
+  }
+
+  function buildKeySectionBodyHtml() {
+    const hasData = keyDetailDataInRange();
+    // 无可用数据时才用加载中/失败文案占位；已有上次成功导入的数据时不遮挡表格
+    if (!hasData && state.keyDetailLoading) {
+      return '<div class="dsapi-plus-message dsapi-plus-key-loading">正在获取 Key 级别用量数据…</div>';
+    }
+    if (!hasData && state.keyDetailError) {
+      return `<div class="dsapi-plus-message dsapi-plus-error dsapi-plus-key-loading">Key 明细导入失败：${escapeHtml(state.keyDetailError)}</div>`;
+    }
+    const filtered = getFilteredKeyData() || [];
+    if (filtered.length) {
+      const notices = [];
+      if (!state.keyTableVisible) {
+        notices.push(`已加载 ${filtered.length} 个 Key 的用量数据（来源：导出账单），点击上方「明细表格」查看明细。`);
+      }
+      if (state.keyDetailError) {
+        // [修改] 原因：刷新失败时保留上次成功导入的数据，仅以提示条说明，避免整块表格被错误页替换
+        notices.push(`本次刷新失败：${escapeHtml(state.keyDetailError)}，当前展示上次成功导入的数据。`);
+      }
+      const noticeHtml = notices.map((text) => `<div class="dsapi-plus-message dsapi-plus-key-hint">${text}</div>`).join("");
+      return noticeHtml + renderKeyTableForExport(filtered, state.keyUnitPrices, state.keyTableVisible, state.groupByModel);
+    }
+    if (hasData) {
+      // [修改] 原因：区分"筛选为零条"与"确实无数据"，避免把用户筛选操作误读成接口故障
+      return '<div class="dsapi-plus-message dsapi-plus-key-filter-empty">当前筛选未选择任何 Key。</div>';
+    }
+    return '<div class="dsapi-plus-message dsapi-plus-key-empty">暂无 Key 级别用量数据：Key 维度取自导出账单，当前区间尚未取得或导出接口未返回数据。</div>';
+  }
+
+  function renderKeySectionBody(keySection) {
+    if (!keySection) return;
+    const el = getKeySectionContentEl(keySection);
+    el.innerHTML = buildKeySectionBodyHtml();
+  }
+
   // 更新 UI 中的 Key 明细区域
   function updateKeyDetailUI() {
     const panel = document.getElementById(PANEL_ID);
@@ -6823,26 +6879,14 @@
       statusEl.textContent = `已更新 ${state.keyDetailUpdateTime || "--"}`;
     }
 
-    // 更新内容
-    const contentArea = keySection.querySelector(".dsapi-plus-table-wrap, .dsapi-plus-message");
-    if (state.keyDetailLoading) {
-      if (contentArea) contentArea.remove();
-      const existingMsg = keySection.querySelector(".dsapi-plus-key-loading");
-      if (!existingMsg) {
-        keySection.insertAdjacentHTML("beforeend",
-          '<div class="dsapi-plus-message dsapi-plus-key-loading">正在获取 Key 级别用量数据…</div>');
-      }
-    } else if (state.keyDetailError) {
-      if (contentArea) contentArea.remove();
-      const existingMsg = keySection.querySelector(".dsapi-plus-key-loading");
-      if (existingMsg) existingMsg.remove();
-      keySection.insertAdjacentHTML("beforeend",
-        `<div class="dsapi-plus-message dsapi-plus-error dsapi-plus-key-loading">Key 明细导入失败：${escapeHtml(state.keyDetailError)}</div>`);
+    // 更新内容：统一由内容容器整体重写，避免历史空态与新数据在同一区域并存
+    if (state.keyDetailLoading || state.keyDetailError) {
+      renderKeySectionBody(keySection);
     } else if (state.keyDetailData && state.keyDetailData.length) {
-      const existingMsg = keySection.querySelector(".dsapi-plus-key-loading");
-      if (existingMsg) existingMsg.remove();
       // [修改] 原因：刷新、导入和筛选统一走 applyKeyFilter，避免零结果时残留旧表格或旧图表
       applyKeyFilter(panel);
+    } else {
+      renderKeySectionBody(keySection);
     }
   }
 
@@ -7084,33 +7128,14 @@
     const meta = keySection.querySelector(".dsapi-plus-section-meta");
     if (meta) {
       const itemCount = state.groupByModel ? countModels() : filtered.length;
-      setKeyDetailMetaText(meta, state.groupByModel ? `${itemCount} 个活跃模型` : `${itemCount} 个活跃 Key`);
+      // [修复] 原因：数据若属于其它统计区间（如订阅报告刚拉取过），标题不能显示为"0 个活跃 Key"
+      setKeyDetailMetaText(meta, keyDetailDataInRange()
+        ? (state.groupByModel ? `${itemCount} 个活跃模型` : `${itemCount} 个活跃 Key`)
+        : "暂无 Key 用量");
     }
-    let tableWrap = keySection.querySelector(".dsapi-plus-table-wrap");
-    const emptyMessage = keySection.querySelector(".dsapi-plus-key-filter-empty");
-    const chartDiv = keySection.querySelector(".dsapi-plus-key-chart");
-    if (filtered.length) {
-      const newHTML = renderKeyTableForExport(filtered, state.keyUnitPrices, state.keyTableVisible, state.groupByModel);
-      if (emptyMessage) emptyMessage.remove();
-      if (tableWrap) {
-        tableWrap.outerHTML = newHTML;
-      } else if (chartDiv) {
-        chartDiv.insertAdjacentHTML("beforebegin", newHTML);
-      } else {
-        keySection.insertAdjacentHTML("beforeend", newHTML);
-      }
-    } else {
-      if (tableWrap) tableWrap.remove();
-      // [修改] 原因：selected 空集合现在表示零结果，必须移除旧表格并显示空态，不能保留筛选前的数据
-      if (!emptyMessage) {
-        const emptyHTML = '<div class="dsapi-plus-message dsapi-plus-key-filter-empty">当前筛选未选择任何 Key。</div>';
-        if (chartDiv) {
-          chartDiv.insertAdjacentHTML("beforebegin", emptyHTML);
-        } else {
-          keySection.insertAdjacentHTML("beforeend", emptyHTML);
-        }
-      }
-    }
+    // [修复] 原因：表格/提示/空态统一写入内容容器并整体替换，
+    // 避免旧空态节点残留，也避免继续用 API 派生的 sortedKeys 判定“无 Key 数据”
+    renderKeySectionBody(keySection);
     // 更新费用分布图
     initOrUpdateKeyCostChart(keySection);
     // 更新每日曲线图
@@ -7129,10 +7154,8 @@
         saveKeyTableVisible();
         const keySection = panel.querySelector('.dsapi-plus-section[data-section="keyDetail"]');
         if (!keySection) return;
-        const tableWrap = keySection.querySelector(".dsapi-plus-table-wrap");
-        if (tableWrap) {
-          tableWrap.style.display = state.keyTableVisible ? "" : "none";
-        }
+        // [修复] 原因：表格显隐必须同步内容区文案（折叠时展示"已加载 N 个 Key"的引导）
+        renderKeySectionBody(keySection);
         // 表格显示状态变化后调整图表尺寸
         requestAnimationFrame(() => {
           for (const { instance } of state.charts) instance?.resize();
