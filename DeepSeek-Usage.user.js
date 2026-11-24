@@ -2,7 +2,7 @@
 // @name         DeepSeek Usage — DeepSeek用量页增强
 // @namespace    https://github.com/PingWangWang
 // @url          https://github.com/PingWangWang/DeepSeek-Usage.git
-// @version      1.38.23
+// @version      1.38.25
 // @description  用量页增强仪表盘：订阅推送（Markdown/截图+ImgBB/PicGo图床）、费用/Token构成、缓存命中率、Key明细（ZIP导入/模型统计/筛选密钥/每日费用曲线/多选删除配置）、月份切换、自动刷新数据、手机适配。
 // @author       PingWangWang
 // @icon         https://www.deepseek.com/favicon.ico
@@ -16,6 +16,7 @@
 // @supportURL   https://github.com/PingWangWang/DeepSeek-Usage/issues
 // @connect      oapi.dingtalk.com
 // @connect      www.picgo.net
+// @connect      *
 // @connect      raw.githubusercontent.com
 // @license      MIT
 // ==/UserScript==
@@ -2881,6 +2882,9 @@
       imageHosting: "imgbb",
       imgbbApiKey: "",
       picgoApiKey: "",
+      // [新增] 自建 Lsky Pro 图床：站点地址 + API Token（Bearer 认证，不受游客/注册开关影响）
+      lskyBaseUrl: "",
+      lskyToken: "",
       contentOptions: {
         summary: true,
         todayDetail: true,
@@ -3280,14 +3284,19 @@
 
     let markdown;
     if (sub.contentFormat === "screenshot") {
-      var apiKey = sub.imageHosting === "picgo" ? (sub.picgoApiKey || "") : (sub.imgbbApiKey || "");
+      var hosting = sub.imageHosting || "imgbb";
+      var apiKey = hosting === "picgo" ? (sub.picgoApiKey || "")
+        : hosting === "lsky" ? (sub.lskyToken || "")
+        : (sub.imgbbApiKey || "");
       if (apiKey && apiKey.trim()) {
         // 截图 + 图床上传
         const screenshotResult = await captureReportScreenshot(sub, reportData);
         if (screenshotResult.success) {
           var uploadResult;
-          if (sub.imageHosting === "picgo") {
+          if (hosting === "picgo") {
             uploadResult = await uploadToPicgo(screenshotResult.imageBlob, apiKey);
+          } else if (hosting === "lsky") {
+            uploadResult = await uploadToLsky(screenshotResult.imageBlob, sub.lskyBaseUrl || "", apiKey);
           } else {
             uploadResult = await uploadScreenshot(screenshotResult.imageBlob, apiKey);
           }
@@ -3295,13 +3304,27 @@
             // 截图模式：只发送截图，不附带 Markdown 文本
             return sendReportText(sub, "![](" + uploadResult.url + ")");
           }
-          console.error("[DeepSeek Usage Panel Plus] 截图上传失败:", uploadResult.error);
+          // [改造] 上传失败原因显式化，不再静默降级
+          var uploadErr = uploadResult.error || "未知错误";
+          console.error("[DeepSeek Usage Panel Plus] 截图上传失败:", uploadErr);
+          var notice = "> ⚠️ **截图上传失败，已降级为文字报告**\n> 原因：" + uploadErr
+            + "\n> 图床：" + hosting + (hosting === "lsky" ? "（" + (sub.lskyBaseUrl || "未配置") + "）" : "")
+            + "\n> 请检查订阅配置里的 API Key / Token 是否正确、是否已加入脚本 @connect 白名单。\n\n";
+          markdown = notice + buildMarkdownReport(sub, reportData);
+          return sendReportText(sub, markdown);
         } else {
-          console.error("[DeepSeek Usage Panel Plus] 截图失败:", screenshotResult.error);
+          // [改造] 截图失败原因显式化
+          var shotErr = screenshotResult.error || "未知错误";
+          console.error("[DeepSeek Usage Panel Plus] 截图失败:", shotErr);
+          var notice2 = "> ⚠️ **报告截图失败，已降级为文字报告**\n> 原因：" + shotErr
+            + "\n> 通常是 html2canvas 未能加载（cdn.jsdelivr.net 被墙）或页面元素渲染异常。\n\n";
+          markdown = notice2 + buildMarkdownReport(sub, reportData);
+          return sendReportText(sub, markdown);
         }
       }
-      // 截图失败或无 API Key → 降级到 Markdown
-      markdown = buildMarkdownReport(sub, reportData);
+      // 未配置 API Key → 显式提示
+      markdown = "> ⚠️ **未填写图床密钥，已降级为文字报告**\n> 请在订阅配置中选择「截图」格式后，填写对应图床的 API Key / Token。\n\n"
+        + buildMarkdownReport(sub, reportData);
       return sendReportText(sub, markdown);
     }
 
@@ -3660,6 +3683,56 @@
       }
     }
     return { success: false, error: "PicGo 上传失败（已重试 " + maxRetries + " 次）" };
+  }
+
+  /**
+   * 上传截图到自建 Lsky Pro 图床
+   * 使用 Bearer Token 认证，因此不受「游客上传」与「注册」开关影响。
+   * @param {Blob} imageBlob - 截图 Blob
+   * @param {string} baseUrl - 站点地址，如 https://lsky.example.com
+   * @param {string} token - Lsky Pro 后台生成的 API Token
+   * @returns {Promise<{success: boolean, url?: string, error?: string}>}
+   */
+  async function uploadToLsky(imageBlob, baseUrl, token) {
+    var origin = (baseUrl || "").trim().replace(/\/+$/, "");
+    if (!origin || !/^https?:\/\//i.test(origin)) {
+      return { success: false, error: "Lsky Pro 站点地址无效（需以 http:// 或 https:// 开头）" };
+    }
+    var maxRetries = 3;
+    for (var retry = 0; retry < maxRetries; retry++) {
+      if (retry > 0) await new Promise(function (r) { setTimeout(r, 2000); });
+      var result = await new Promise(function (resolve) {
+        var form = new FormData();
+        form.append("file", imageBlob, "ds-usage-" + Date.now() + ".png");
+        GM.xmlHttpRequest({
+          method: "POST",
+          url: origin + "/api/v1/upload",
+          // 不手动设置 Content-Type：Tampermonkey 会为 FormData 自动补 multipart boundary
+          headers: { "Authorization": "Bearer " + token },
+          data: form,
+          timeout: 20000,
+          onload: function (resp) {
+            try {
+              var d = JSON.parse(resp.responseText);
+              if (d.status && d.data && d.data.links && d.data.links.url) {
+                resolve({ success: true, url: d.data.links.url });
+              } else {
+                resolve({ success: false, error: "Lsky Pro 返回错误: " + (d.message || "未知") });
+              }
+            } catch (e) {
+              resolve({ success: false, error: "解析响应失败: " + e.message });
+            }
+          },
+          onerror: function () { resolve({ success: false, error: "网络错误（请确认站点域名已加入 @connect 并在弹窗中允许）" }); },
+          ontimeout: function () { resolve({ success: false, error: "请求超时（20秒）" }); },
+        });
+      });
+      if (result.success && result.url) return { success: true, url: result.url };
+      if (retry < maxRetries - 1) {
+        console.log("[DeepSeek Usage Panel Plus] Lsky Pro 上传失败，第 " + (retry + 1) + " 次重试:", result.error);
+      }
+    }
+    return { success: false, error: "Lsky Pro 上传失败（已重试 " + maxRetries + " 次）" };
   }
 
 
@@ -4029,17 +4102,24 @@
           <select id="sub-form-hosting">
             <option value="imgbb" ${s.imageHosting === "imgbb" ? "selected" : ""}>ImgBB（国际）</option>
             <option value="picgo" ${s.imageHosting === "picgo" ? "selected" : ""}>PicGo（国内推荐）</option>
+            <option value="lsky" ${s.imageHosting === "lsky" ? "selected" : ""}>自建 Lsky Pro</option>
           </select>
         </div>
       </div>
+      <div class="dsapi-plus-subscribe-form-row" id="sub-form-hosting-url-row" style="${s.imageHosting === "lsky" ? "" : "display:none;"}">
+        <div class="dsapi-plus-subscribe-form-label">站点地址</div>
+        <div class="dsapi-plus-subscribe-form-control">
+          <input type="text" id="sub-form-hosting-url" value="${escapeHtml(s.lskyBaseUrl || "")}" placeholder="https://lsky.example.com" style="width:100%;">
+        </div>
+      </div>
         <div class="dsapi-plus-subscribe-form-row">
-        <div class="dsapi-plus-subscribe-form-label" id="sub-form-hosting-key-label">API Key</div>
+        <div class="dsapi-plus-subscribe-form-label" id="sub-form-hosting-key-label">${s.imageHosting === "lsky" ? "API Token" : "API Key"}</div>
         <div class="dsapi-plus-subscribe-form-control">
           <div>
-            <input type="text" id="sub-form-hosting-key" value="${escapeHtml(s.imageHosting === "picgo" ? (s.picgoApiKey || '') : (s.imgbbApiKey || ''))}" placeholder="${s.imageHosting === "picgo" ? "在 picgo.net 注册获取 API Key" : "在 imgbb.com 注册获取 API Key"}" style="width:100%;">
+            <input type="text" id="sub-form-hosting-key" value="${escapeHtml(s.imageHosting === "picgo" ? (s.picgoApiKey || '') : s.imageHosting === "lsky" ? (s.lskyToken || '') : (s.imgbbApiKey || ''))}" placeholder="${s.imageHosting === "picgo" ? "在 picgo.net 注册获取 API Key" : s.imageHosting === "lsky" ? "在 Lsky Pro 后台 → 用户 → API Token 生成" : "在 imgbb.com 注册获取 API Key"}" style="width:100%;">
           </div>
           <div id="sub-form-hosting-status" style="font-size:11px;margin-top:4px;min-height:16px;"></div>
-          <div style="font-size:10px;color:var(--dsapi-plus-muted);margin-top:2px;">截图模式需要配置图床 API Key，否则自动降级为 Markdown 文本</div>
+          <div style="font-size:10px;color:var(--dsapi-plus-muted);margin-top:2px;">截图模式需要配置图床密钥，否则自动降级为 Markdown 文本（降级原因会写在报告开头）。自建 Lsky Pro 的 Token 格式为「数字|40位串」，例如 <code>1|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</code>，请在后台「Token 管理」页生成，勿填 Cloudflare 等其他凭证。</div>
         </div>
       </div>
     </div>`;
@@ -4466,8 +4546,10 @@
       webhookSecret: getName("#sub-form-webhook-secret"),
       contentFormat: getName("#sub-form-format"),
       imageHosting: getName("#sub-form-hosting"),
-      imgbbApiKey: getName("#sub-form-hosting") === "picgo" ? "" : getName("#sub-form-hosting-key"),
+      imgbbApiKey: getName("#sub-form-hosting") === "imgbb" ? getName("#sub-form-hosting-key") : "",
       picgoApiKey: getName("#sub-form-hosting") === "picgo" ? getName("#sub-form-hosting-key") : "",
+      lskyBaseUrl: getName("#sub-form-hosting") === "lsky" ? getName("#sub-form-hosting-url") : "",
+      lskyToken: getName("#sub-form-hosting") === "lsky" ? getName("#sub-form-hosting-key") : "",
       keyFilterMode: getName("#sub-form-key-mode"),
       selectedKeys: getChecked("#sub-form-keys input[type='checkbox']"),
       scheduleType: stype,
@@ -4575,10 +4657,15 @@
         var keyInput = formEl.querySelector("#sub-form-hosting-key");
         var label = formEl.querySelector("#sub-form-hosting-key-label");
         var statusEl = formEl.querySelector("#sub-form-hosting-status");
+        var urlRow = formEl.querySelector("#sub-form-hosting-url-row");
         if (statusEl) statusEl.textContent = "";
+        if (urlRow) urlRow.style.display = hostingSelect.value === "lsky" ? "" : "none";
         if (hostingSelect.value === "picgo") {
           if (label) label.textContent = "PicGo Key";
           if (keyInput) keyInput.placeholder = "在 picgo.net 注册获取 API Key";
+        } else if (hostingSelect.value === "lsky") {
+          if (label) label.textContent = "API Token";
+          if (keyInput) keyInput.placeholder = "在 Lsky Pro 后台 → 用户 → API Token 生成";
         } else {
           if (label) label.textContent = "ImgBB Key";
           if (keyInput) keyInput.placeholder = "在 imgbb.com 注册获取 API Key";

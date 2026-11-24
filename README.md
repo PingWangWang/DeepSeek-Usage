@@ -2,14 +2,14 @@
 
 > 本项目基于 [DeepSeek Usage+](https://greasyfork.org/zh-CN/scripts/578066-deepseek-usage-%E5%AE%98%E6%96%B9api%E7%94%A8%E9%87%8F%E9%A1%B5%E5%A2%9E%E5%BC%BA%E4%BB%AA%E8%A1%A8%E7%9B%98) 修改扩展，为 DeepSeek API 用量页（platform.deepseek.com/usage）注入完整的数据分析仪表盘，并可在对话页快速跳转。
 
-[![Version](https://img.shields.io/badge/version-1.38.16-blue)]()
+[![Version](https://img.shields.io/badge/version-1.38.25-blue)]()
 [![License](https://img.shields.io/badge/license-MIT-green)]()
 [![Tampermonkey](https://img.shields.io/badge/Tampermonkey-supported-orange)]()
 
 ## ✨ 项目亮点
 
 - **一键安装，开箱即用**：Tampermonkey 用户脚本，安装即可在用量页看到扩展面板，无需任何配置
-- **订阅推送**：支持定时向钉钉/飞书/企业微信 Webhook 推送用量报告（Markdown 或截图+ImgBB/PicGo 图床），无需后端服务；支持多订阅、批量管理、多 Key 筛选、多选删除
+- **订阅推送**：支持定时向钉钉/飞书/企业微信 Webhook 推送用量报告（Markdown 或截图+ImgBB/PicGo/自建 Lsky Pro 图床），无需后端服务；支持多订阅、批量管理、多 Key 筛选、多选删除
 - **区间聚合汇总**：顶部「起 / 止」双月份下拉框任选统计区间，整个面板统一按该区间聚合；区间累计费用、月均、最高消费月、区间累计 Token、均价、钱包余额，一目了然
 - **交互图表驱动分析**：基于 ECharts 实现模型分布、Key 费用分布、每日费用明细、每日总费用与 Token、月度费用与 Token 趋势等交互图表
 - **Key 级明细账单**：支持从 DeepSeek 导出 ZIP 导入 Key 级别的用量和费用数据，含堆叠条形图和模型细分
@@ -120,8 +120,8 @@
 在扩展用量面板顶部工具栏新增 **订阅** 按钮，支持定时推送用量报告：
 
 - **接收方式**：钉钉 / 飞书 / 企业微信 Webhook、复制到剪贴板、面板内预览
-- **内容格式**：Markdown 文本或截图（自动上传 ImgBB/PicGo 图床，在消息中嵌入图片链接）
-- **ImgBB / PicGo 集成**：截图模式下可选择 ImgBB（国际）或 PicGo（国内推荐）图床，在订阅配置中填写对应 API Key，上传失败自动降级为 Markdown。支持一键测试图床连通性
+- **内容格式**：Markdown 文本或截图（自动上传 ImgBB / PicGo / 自建 Lsky Pro 图床，在消息中嵌入图片链接）
+- **图床集成**：截图模式下可选择 ImgBB（国际）、PicGo（国内推荐）或**自建 Lsky Pro**。自建 Lsky 需填写站点地址（如 `https://lsky.example.com`）与 API Token，采用 Bearer 认证，关闭游客上传与注册后仍可正常出图。上传失败自动降级为 Markdown。首次跨域请求需在 Tampermonkey 弹窗中允许该域名。
 - **发送频率**：间隔（自定义分钟数）、每天、每周、每月
 - **统计区间**：指定报告统计哪段时间，可选「跟随面板 / 当前月 / 上月 / 近 3 月 / 近 12 月 / 本年至今 / 自定义区间」
   - 自定义区间的起止各自可选「固定月份」或「当前月（自动滚动）」，例如 `2026年8月 ~ 当前月`
