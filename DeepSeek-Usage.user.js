@@ -2,7 +2,7 @@
 // @name         DeepSeek Usage — DeepSeek用量页增强
 // @namespace    https://github.com/PingWangWang
 // @url          https://github.com/PingWangWang/DeepSeek-Usage.git
-// @version      1.38.25
+// @version      1.38.27
 // @description  用量页增强仪表盘：订阅推送（Markdown/截图+ImgBB/PicGo图床）、费用/Token构成、缓存命中率、Key明细（ZIP导入/模型统计/筛选密钥/每日费用曲线/多选删除配置）、月份切换、自动刷新数据、手机适配。
 // @author       PingWangWang
 // @icon         https://www.deepseek.com/favicon.ico
@@ -3180,26 +3180,19 @@
           };
           todayByKey.push(entry);
         }
-        // 如果是指定 key 模式，为选中的但无今日数据的 key 补充用量为 0 的条目
-        if (sub.keyFilterMode === "selected" && sub.selectedKeys.length) {
-          var existingTodayKeys = {};
-          for (var _tek = 0; _tek < todayByKey.length; _tek++) {
-            existingTodayKeys[todayByKey[_tek].key] = true;
-          }
-          for (var _tsk = 0; _tsk < sub.selectedKeys.length; _tsk++) {
-            if (!existingTodayKeys[sub.selectedKeys[_tsk]]) {
-              todayByKey.push({
-                key: sub.selectedKeys[_tsk],
-                todayCost: 0,
-                requestCount: 0,
-                totalTokens: 0,
-                cacheHitRate: 0,
-              });
-            }
-          }
+        // [修改] 当日明细不再为「已选中但今日无用量」的 key 补 0 占位行：
+        // 当日明细只呈现真实有消耗的 key，补出的 0 行随后会被下方过滤丢掉，属无效逻辑。
+        // [新增] 当日用量为 0 的 key 不进入当日明细。两个 0 行来源一并覆盖：
+        //   1) dailyData.series 含月内所有出现过的 key，今日无请求时其 cost/tokens 均为 0；
+        //   2) 旧逻辑补出的占位 0 条（已移除）。
+        // 判据使用原生数值（费用 > 0 或 Token > 0），避免按 4 位小数显示值判断时误伤极小用量。
+        var todayActiveKeys = [];
+        for (var _tak = 0; _tak < todayByKey.length; _tak++) {
+          var _tkItem = todayByKey[_tak];
+          if ((_tkItem.todayCost || 0) > 0 || (_tkItem.totalTokens || 0) > 0) todayActiveKeys.push(_tkItem);
         }
-        todayByKey.sort(function(a, b) { return b.todayCost - a.todayCost; });
-        todayKeys = todayByKey.slice(0, topCount);
+        todayActiveKeys.sort(function(a, b) { return b.todayCost - a.todayCost; });
+        todayKeys = todayActiveKeys.slice(0, topCount);
       }
     }
 
